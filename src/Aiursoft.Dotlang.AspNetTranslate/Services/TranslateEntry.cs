@@ -20,6 +20,21 @@ public class TranslateEntry(
 {
     private readonly string _sep = Path.DirectorySeparatorChar.ToString();
 
+    // Match complete statements and comments in the generated method so braces
+    // inside localization keys cannot terminate the body.
+    private static readonly Regex ViewInjectionMethod = new(
+        """
+        (?<indent>^[\t\x20]*) private \s+ void \s+ _useless_for_localizer \s* \(\s*\) \s* \{
+        (?>
+            \s+
+            | // [^\r\n]*
+            | /\* [\s\S]*? \*/
+            | _ \s* = \s* localizer \s* \[ \s* "(?<key>(?:\\[^\r\n]|[^"\\\r\n])*)" \s* \] \s* ;
+        )*
+        (?<close>\})
+        """,
+        RegexOptions.Multiline | RegexOptions.IgnorePatternWhitespace);
+
     private void EnsureCsprojFileExistsAsync(string path, bool force)
     {
         var files = Directory.GetFiles(path, "*.csproj", SearchOption.TopDirectoryOnly);
@@ -657,22 +672,17 @@ public class TranslateEntry(
         // 3) Read the file and parse it
         var originalContent = await File.ReadAllTextAsync(viewModelArgsInjectorPath, cancellationToken);
         
-        // Find the _useless_for_localizer method using regex
-        var methodPattern = @"private\s+void\s+_useless_for_localizer\s*\(\s*\)\s*\{[^}]*\}";
-        var methodMatch = Regex.Match(originalContent, methodPattern, RegexOptions.Singleline);
-        
-        if (!methodMatch.Success)
+        var methodMatch = ViewInjectionMethod.Match(originalContent);
+        if (!methodMatch.Success || methodMatch.NextMatch().Success)
         {
-            logger.LogWarning("Could not find _useless_for_localizer() method in ViewModelArgsInjector.cs");
+            logger.LogWarning("Could not identify a single generated _useless_for_localizer() method in ViewModelArgsInjector.cs");
             return;
         }
-        
-        // Extract existing keys from the method
-        var methodContent = methodMatch.Value;
-        var existingKeyPattern = @"_\s*=\s*localizer\[""([^""]*)""\]";
-        var existingMatches = Regex.Matches(methodContent, existingKeyPattern);
-        var existingKeys = existingMatches.Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
-        
+
+        var existingKeys = methodMatch.Groups["key"].Captures
+            .Select(capture => capture.Value)
+            .ToHashSet(StringComparer.Ordinal);
+
         logger.LogInformation("Found {Count} existing keys in _useless_for_localizer", existingKeys.Count);
         
         // Find new keys that need to be added
@@ -696,28 +706,16 @@ public class TranslateEntry(
             return;
         }
         
-        // 4) Generate the new method content
-        var newLines = new StringBuilder();
-        foreach (var key in newKeys)
-        {
-            newLines.AppendLine($"        _ = localizer[\"{key}\"];");
-        }
-        
-        // Find the insertion point (before the closing brace of the method)
-        // We need to trim the newLine string to avoid adding extra blank lines
-        var newKeysText = newLines.ToString().TrimEnd('\r', '\n');
-        
-        var closingBraceIndex = methodMatch.Value.LastIndexOf('}');
-        var beforeClosingBrace = methodMatch.Value.Substring(0, closingBraceIndex).TrimEnd('\r', '\n');
-        
-        // Build the new method with proper line breaks
-        var newMethodContent = beforeClosingBrace + "\n" + newKeysText + "\n    }";
-        
-        // Replace the old method with the new one
-        var updatedContent = originalContent.Substring(0, methodMatch.Index) + 
-                             newMethodContent + 
-                             originalContent.Substring(methodMatch.Index + methodMatch.Length);
-        
+        var closingBraceIndex = methodMatch.Groups["close"].Index;
+        var closingLineStart = originalContent.LastIndexOf('\n', closingBraceIndex) + 1;
+        var braceOnOwnLine = originalContent.AsSpan(closingLineStart, closingBraceIndex - closingLineStart).IsWhiteSpace();
+        var newLine = originalContent.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var indent = methodMatch.Groups["indent"].Value;
+        var newLines = string.Concat(newKeys.Select(key => $"{indent}    _ = localizer[\"{key}\"];{newLine}"));
+        var updatedContent = braceOnOwnLine
+            ? originalContent.Insert(closingLineStart, newLines)
+            : originalContent.Insert(closingBraceIndex, newLine + newLines + indent);
+
         await File.WriteAllTextAsync(viewModelArgsInjectorPath, updatedContent, cancellationToken);
         logger.LogInformation("Successfully injected {Count} new keys into ViewModelArgsInjector._useless_for_localizer()", newKeys.Count);
     }
