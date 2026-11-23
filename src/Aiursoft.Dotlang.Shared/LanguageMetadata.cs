@@ -30,6 +30,7 @@ public static class LanguageMetadata
         { "id-ID", "Bahasa Indonesia (Indonesia)" },
         { "fi-FI", "Suomi (Suomi)" },
         { "hi-IN", "हिन्दी (भारत)" },
-        { "el-GR", "Ελληνικά (Ελλάδα)" }
+        { "el-GR", "Ελληνικά (Ελλάδα)" },
+        { "hr-HR", "Hrvatski (Hrvatska)" }
     };
 }
