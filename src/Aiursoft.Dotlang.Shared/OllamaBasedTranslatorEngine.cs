@@ -300,15 +300,9 @@ public class OllamaBasedTranslatorEngine(
             return word;
         }
 
-        // Limit context to 30 lines before and after the line containing the word.
-        var lines = sourceContent.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        var targetLineIndex = Array.FindIndex(lines, l => l.Contains(trimmedWord));
-        if (targetLineIndex != -1)
-        {
-            var startLine = Math.Max(0, targetLineIndex - 30);
-            var endLine = Math.Min(lines.Length - 1, targetLineIndex + 30);
-            sourceContent = string.Join("\n", lines.Skip(startLine).Take(endLine - startLine + 1));
-        }
+        // Limit context to 30 lines before and after the line containing the word,
+        // accounting for escaped quotes/newlines in Razor/C# source files and capping total length.
+        sourceContent = ExtractContextWindow(sourceContent, trimmedWord);
 
         var message = PromptWord
             .Replace("{CONTENT}", sourceContent)
@@ -336,6 +330,111 @@ public class OllamaBasedTranslatorEngine(
         }, attempts: 5);
         logger.LogInformation(@"Ollama translation result of ""{trimmedWord}"" is ""{result}""", trimmedWord, aiResponseRaw);
         return leadingWhitespace + aiResponseRaw + trailingWhitespace;
+    }
+
+
+    public static string ExtractContextWindow(
+        string sourceContent,
+        string trimmedWord,
+        int contextLines = 30,
+        int maxContextChars = 8000)
+    {
+        if (string.IsNullOrEmpty(sourceContent))
+        {
+            return sourceContent;
+        }
+
+        var lines = sourceContent.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+        var searchCandidates = BuildSearchCandidates(trimmedWord);
+        var targetLineIndex = -1;
+        string? matchedCandidate = null;
+
+        foreach (var candidate in searchCandidates)
+        {
+            targetLineIndex = Array.FindIndex(lines, l => l.Contains(candidate, StringComparison.Ordinal));
+            if (targetLineIndex != -1)
+            {
+                matchedCandidate = candidate;
+                break;
+            }
+        }
+
+        if (targetLineIndex != -1)
+        {
+            var startLine = Math.Max(0, targetLineIndex - contextLines);
+            var endLine = Math.Min(lines.Length - 1, targetLineIndex + contextLines);
+            var window = string.Join("\n", lines.Skip(startLine).Take(endLine - startLine + 1));
+            if (window.Length <= maxContextChars)
+            {
+                return window;
+            }
+
+            var focusIndex = matchedCandidate != null
+                ? window.IndexOf(matchedCandidate, StringComparison.Ordinal)
+                : -1;
+            if (focusIndex < 0)
+            {
+                return window[..maxContextChars];
+            }
+
+            var focusEnd = focusIndex + matchedCandidate!.Length;
+            var center = (focusIndex + focusEnd) / 2;
+            var sliceStart = Math.Clamp(center - maxContextChars / 2, 0, window.Length - maxContextChars);
+            return window.Substring(sliceStart, maxContextChars);
+        }
+
+        return sourceContent.Length > maxContextChars
+            ? sourceContent[..maxContextChars]
+            : sourceContent;
+    }
+
+    private static List<string> BuildSearchCandidates(string trimmedWord)
+    {
+        var candidates = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
+            {
+                candidates.Add(value);
+            }
+        }
+
+        Add(trimmedWord);
+        Add(trimmedWord.Replace("\"", "\\\""));
+        Add(trimmedWord
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("\r", "\\r")
+            .Replace("\n", "\\n")
+            .Replace("\t", "\\t"));
+        Add(trimmedWord.Replace("\"", "\"\""));
+
+        if (trimmedWord.IndexOfAny(['\n', '\r']) >= 0)
+        {
+            var firstLine = trimmedWord
+                .Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
+            if (!string.IsNullOrWhiteSpace(firstLine))
+            {
+                Add(firstLine);
+                Add(firstLine.Replace("\"", "\\\""));
+            }
+        }
+
+        var longestPlainSegment = trimmedWord
+            .Split(['\"', '\n', '\r', '\t', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim())
+            .OrderByDescending(s => s.Length)
+            .FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(longestPlainSegment) && longestPlainSegment.Length >= 12)
+        {
+            Add(longestPlainSegment);
+        }
+
+        return candidates;
     }
 
     public string ExtractTranslation(string rawResult)
