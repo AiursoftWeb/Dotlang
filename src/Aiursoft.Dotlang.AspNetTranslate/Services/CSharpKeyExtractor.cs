@@ -7,23 +7,16 @@ namespace Aiursoft.Dotlang.AspNetTranslate.Services;
 /// </summary>
 public class CSharpKeyExtractor
 {
-    // This regex is designed to find `localizer["..."]` patterns.
-    // It correctly handles escaped quotes (`\"`) inside the string.
-    // Breakdown:
-    // - `localizer\["` : Matches the literal prefix `localizer["`.
-    // - `(`           : Starts capturing group 1 (this is what we want to extract).
-    // - `(?:         : Starts a non-capturing group for the content.
-    // - `\\.`         : Matches any escaped character (e.g., `\"`).
-    // - `|`           : OR
-    // - `[^"\\]`      : Matches any character that is NOT a quote or a backslash.
-    // - `)*`          : Repeats the non-capturing group zero or more times.
-    // - `)`           : Ends capturing group 1.
-    // - `"`           : Matches the closing quote.
-    // - `\]`          : Matches the closing bracket.
-    private static readonly Regex LocalizerRegex = new(@"[Ll]ocalizer\[""((?:\\.|[^""\\])*)""\]", RegexOptions.Compiled);
+    // This regex is designed to find `localizer["..."]`, `_localizer["..."]`, and `Localizer["..."]` patterns,
+    // with or without format arguments (e.g. `localizer["Error: {0}", message]`).
+    // It correctly handles escaped quotes (`\"`) inside the string and avoids matching distinct
+    // localizer identifiers such as `permissionLocalizer["..."]`.
+    private static readonly Regex LocalizerRegex = new(
+        @"(?<![A-Za-z0-9])[Ll]ocalizer\[\s*""((?:\\.|[^""\\])*)""\s*(?:,|\])",
+        RegexOptions.Compiled);
 
     /// <summary>
-    /// Extracts all distinct strings wrapped in `localizer["..."]` from a given C# code string.
+    /// Extracts all distinct strings wrapped in `localizer["..."]` (with or without format arguments) from a given C# code string.
     /// </summary>
     /// <param name="csharpContent">The C# source code content.</param>
     /// <returns>A list of distinct keys found.</returns>
