@@ -182,7 +182,6 @@ public class TranslateEntry(
         var relativePath = Path.GetRelativePath(projectPath, csPath);
         var resourcePath = Path.Combine(projectPath, "Resources", relativePath);
         var xmlPath = Path.ChangeExtension(resourcePath, $".{lang}.resx");
-        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         logger.LogTrace("Resx path: {Resx}", xmlPath);
 
         // 3) Load what’s already been translated
@@ -201,6 +200,7 @@ public class TranslateEntry(
             if (takeAction && existing.Count > 0)
             {
                 var xml = GenerateXml(existing);
+                Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
                 await File.WriteAllTextAsync(xmlPath, xml, cancellationToken);
             }
             return;
@@ -241,6 +241,7 @@ public class TranslateEntry(
         }
 
         var finalXml = GenerateXml(existing);
+        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         await File.WriteAllTextAsync(xmlPath, finalXml, cancellationToken);
         logger.LogInformation("Wrote resource file: {Resx}", xmlPath);
     }
@@ -271,7 +272,6 @@ public class TranslateEntry(
         var xmlPath = cshtmlPath
             .Replace($"{_sep}Views{_sep}", $"{_sep}Resources{_sep}Views{_sep}")
             .Replace(".cshtml", $".{lang}.resx");
-        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         logger.LogTrace("Resx path: {Resx}", xmlPath);
 
         // 3) load what’s already been translated
@@ -290,6 +290,7 @@ public class TranslateEntry(
             if (takeAction && existing.Count > 0)
             {
                 var xml = GenerateXml(existing);
+                Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
                 await File.WriteAllTextAsync(xmlPath, xml, cancellationToken);
             }
             return;
@@ -330,6 +331,7 @@ public class TranslateEntry(
         }
 
         var finalXml = GenerateXml(existing);
+        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         await File.WriteAllTextAsync(xmlPath, finalXml, cancellationToken);
         logger.LogInformation("Wrote resource file: {Resx}", xmlPath);
     }
@@ -343,7 +345,7 @@ public class TranslateEntry(
         }
 
         if (!File.Exists(path))
-            return new Dictionary<string, string>();
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         var resxContents = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var settings = new XmlReaderSettings
@@ -387,7 +389,7 @@ public class TranslateEntry(
         }
         catch (XmlException)
         {
-            return new Dictionary<string, string>();
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
         return resxContents;
@@ -510,7 +512,6 @@ public class TranslateEntry(
         var relativePath = Path.GetRelativePath(projectPath, csPath);
         var resourcePath = Path.Combine(projectPath, "Resources", relativePath);
         var xmlPath = Path.ChangeExtension(resourcePath, $".{lang}.resx");
-        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         logger.LogTrace("Resx path: {Resx}", xmlPath);
 
         // 3) Load what’s already been translated
@@ -529,6 +530,7 @@ public class TranslateEntry(
             if (takeAction && existing.Count > 0)
             {
                 var xml = GenerateXml(existing);
+                Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
                 await File.WriteAllTextAsync(xmlPath, xml, cancellationToken);
             }
             return;
@@ -569,6 +571,7 @@ public class TranslateEntry(
         }
 
         var finalXml = GenerateXml(existing);
+        Directory.CreateDirectory(Path.GetDirectoryName(xmlPath)!);
         await File.WriteAllTextAsync(xmlPath, finalXml, cancellationToken);
         logger.LogInformation("Wrote resource file: {Resx}", xmlPath);
     }

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Aiursoft.Canon;
 using Aiursoft.GptClient.Abstractions;
 using Aiursoft.GptClient.Services;
@@ -14,6 +15,8 @@ public class OllamaBasedTranslatorEngine(
     ChatClient chatClient,
     MarkdownShredder shredder)
 {
+    private static readonly Regex PromptPlaceholderRegex = new(@"\{(?:CONTENT|LANG|WORD)\}", RegexOptions.Compiled);
+
     private const string Prompt =
         """
 
@@ -68,7 +71,9 @@ public class OllamaBasedTranslatorEngine(
 
         CRITICAL RULES:
         - If `{WORD}` is inline code (wrapped in backticks), a package name, a file path, a URL, a version number, a CLI command, a brand name, a protocol/technology name, or a proper noun — output it exactly as-is, do NOT translate.
-        - Preserve any Markdown formatting markers around `{WORD}`.
+        - Preserve ALL .NET format placeholders such as `{0}`, `{1}`, `{0:N0}` verbatim with exact indices and format specifiers. Never drop, rename, translate, or add unescaped curly braces `{` or `}`.
+        - Preserve ALL inline HTML tags and their attributes verbatim (e.g., `<span class='text-primary'>...</span>`, `<strong class="text-white">{0}</strong>`, `<code>...</code>`). Only translate human-readable text outside tags, and NEVER strip HTML tags or convert them into Markdown backticks.
+        - Preserve any Markdown formatting markers around `{WORD}` (do not introduce Markdown formatting if `{WORD}` uses HTML tags).
         - Human names, Nicknames, Proper nouns, symbols, trademarks, etc. must be output as it is and do not translate them! So please consider if the sentence or word `{WORD}` is one of them.
         - If you are absolutely certain the text contains nothing translatable (pure code, paths, commands, proper nouns only), output it as-is. Otherwise, translate the natural language parts.
 
@@ -149,7 +154,7 @@ public class OllamaBasedTranslatorEngine(
 
         yield return leadingWhitespace;
 
-        var message = Prompt.Replace("{CONTENT}", trimmedSource).Replace("{LANG}", targetLanguage);
+        var message = RenderPrompt(Prompt, trimmedSource, targetLanguage);
         var content = new OpenAiRequestModel
         {
             Model = options.Value.OllamaModel,
@@ -254,7 +259,7 @@ public class OllamaBasedTranslatorEngine(
             return sourceContent;
         }
 
-        var message = Prompt.Replace("{CONTENT}", trimmedSource).Replace("{LANG}", targetLanguage);
+        var message = RenderPrompt(Prompt, trimmedSource, targetLanguage);
         var content = new OpenAiRequestModel
         {
             Model = options.Value.OllamaModel,
@@ -304,10 +309,7 @@ public class OllamaBasedTranslatorEngine(
         // accounting for escaped quotes/newlines in Razor/C# source files and capping total length.
         sourceContent = ExtractContextWindow(sourceContent, trimmedWord);
 
-        var message = PromptWord
-            .Replace("{CONTENT}", sourceContent)
-            .Replace("{LANG}", targetLanguage)
-            .Replace("{WORD}", trimmedWord);
+        var message = RenderPrompt(PromptWord, sourceContent, targetLanguage, trimmedWord);
         var content = new OpenAiRequestModel
         {
             Model = options.Value.OllamaModel,
@@ -332,6 +334,17 @@ public class OllamaBasedTranslatorEngine(
         return leadingWhitespace + aiResponseRaw + trailingWhitespace;
     }
 
+
+    private static string RenderPrompt(string template, string content, string targetLanguage, string? word = null)
+    {
+        return PromptPlaceholderRegex.Replace(template, match => match.Value switch
+        {
+            "{CONTENT}" => content,
+            "{LANG}" => targetLanguage,
+            "{WORD}" => word ?? string.Empty,
+            _ => match.Value
+        });
+    }
 
     public static string ExtractContextWindow(
         string sourceContent,
