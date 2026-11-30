@@ -60,9 +60,35 @@ namespace Aiursoft.Dotlang.Tests
             // Assert
             var expectedResxPath = Path.Combine(resourcesDir, "NoKeys.zh-CN.resx");
 
-            // It should NOT exist
+            // Neither file nor empty Resources directory should be created
             Assert.IsFalse(File.Exists(expectedResxPath), $"File {expectedResxPath} should not have been created.");
+            Assert.IsFalse(Directory.Exists(resourcesDir), $"Directory {resourcesDir} should not have been created.");
 
+            Directory.Delete(tempDir, true);
+        }
+
+        [TestMethod]
+        public async Task TestDryRunDoesNotCreateResourcesDirectory()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+            var viewsDir = Path.Combine(tempDir, "Views", "Home");
+            Directory.CreateDirectory(viewsDir);
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "Dummy.csproj"), "<Project />");
+            await File.WriteAllTextAsync(Path.Combine(viewsDir, "Index.cshtml"), "<h1>@Localizer[\"Hello {0}\", \"World\"]</h1>");
+
+            var entry = new TranslateEntry(
+                new DataAnnotationKeyExtractor(),
+                new CSharpKeyExtractor(),
+                new ViewMetadataExtractor(),
+                null!,
+                new CshtmlLocalizer(),
+                new CachedTranslateEngine(null!, null!, null!),
+                new NullLogger<TranslateEntry>()
+            );
+
+            await entry.StartLocalizeContentInCsHtmlAsync(tempDir, ["hr-HR"], takeAction: false, concurentRequests: 1);
+
+            Assert.IsFalse(Directory.Exists(Path.Combine(tempDir, "Resources")));
             Directory.Delete(tempDir, true);
         }
     }

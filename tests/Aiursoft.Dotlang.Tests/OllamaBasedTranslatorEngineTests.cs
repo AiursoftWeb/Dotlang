@@ -205,6 +205,35 @@ public class OllamaBasedTranslatorEngineTests
         Assert.Contains("set-it-and-forget-it", capturingClient.LastPrompt);
     }
 
+    [TestMethod]
+    public async Task TestTranslateWordInParagraphAsyncIncludesPlaceholderAndHtmlRulesWithoutTemplateCollision()
+    {
+        var options = Options.Create(new TranslateOptions
+        {
+            OllamaInstance = "http://localhost",
+            OllamaModel = "test",
+            OllamaToken = "test"
+        });
+        var retryEngine = new RetryEngine(NullLogger<RetryEngine>.Instance);
+        var logger = NullLogger<OllamaBasedTranslatorEngine>.Instance;
+        using var httpClient = new HttpClient();
+        var capturingClient = new CapturingChatClient(httpClient);
+        var engine = new OllamaBasedTranslatorEngine(
+            options,
+            retryEngine,
+            logger,
+            capturingClient,
+            new MarkdownShredder());
+
+        const string sourceWithTemplateTokens = "var tpl = \"Translate {WORD} into {LANG}\"; var s = Localizer[\"Explore {0} Free Recipes\", count];";
+        await engine.TranslateWordInParagraphAsync(sourceWithTemplateTokens, "Explore {0} Free Recipes", "hr-HR");
+
+        Assert.IsNotNull(capturingClient.LastPrompt);
+        Assert.Contains("Preserve ALL .NET format placeholders", capturingClient.LastPrompt);
+        Assert.Contains("Preserve ALL inline HTML tags", capturingClient.LastPrompt);
+        Assert.Contains("var tpl = \"Translate {WORD} into {LANG}\";", capturingClient.LastPrompt);
+    }
+
     private sealed class CapturingChatClient(HttpClient httpClient)
         : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
     {
