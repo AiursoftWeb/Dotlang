@@ -29,6 +29,36 @@ namespace Aiursoft.Dotlang.Tests
         }
 
         [TestMethod]
+        public void TestCSharpKeyExtractorWithFormatArgumentsAndUnderscoreField()
+        {
+            var extractor = new CSharpKeyExtractor();
+            var content = """
+                public class MyService
+                {
+                    public void Run(IStringLocalizer localizer, IStringLocalizer _localizer, IStringLocalizer permissionLocalizer)
+                    {
+                        var a = localizer["Error from external provider: {0}", "GitHub"];
+                        var b = _localizer["Shift: {0} - {1}", "09:00", "17:00"];
+                        var c = Localizer[ "Welcome {0}", "Cici" ];
+                        var d = _localizer["The target URL cannot be the same as the shortcut URL."];
+                        var ignored1 = permissionLocalizer["CanRead"];
+                        var ignored2 = localizer["Part 1" + "Part 2"];
+                    }
+                }
+                """;
+
+            var keys = extractor.ExtractLocalizerKeys(content);
+
+            Assert.HasCount(4, keys);
+            CollectionAssert.Contains(keys, "Error from external provider: {0}");
+            CollectionAssert.Contains(keys, "Shift: {0} - {1}");
+            CollectionAssert.Contains(keys, "Welcome {0}");
+            CollectionAssert.Contains(keys, "The target URL cannot be the same as the shortcut URL.");
+            CollectionAssert.DoesNotContain(keys, "CanRead");
+            CollectionAssert.DoesNotContain(keys, "Part 1");
+        }
+
+        [TestMethod]
         public void TestDataAnnotationKeyExtractor()
         {
             var extractor = new DataAnnotationKeyExtractor();

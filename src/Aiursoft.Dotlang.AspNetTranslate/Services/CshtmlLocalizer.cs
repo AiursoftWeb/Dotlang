@@ -11,14 +11,18 @@ public class CshtmlLocalizer
     private readonly HtmlParser _parser = new();
     private static readonly Regex SingleAtRegex = new("(?<!@)@(?!@)", RegexOptions.Compiled);
 
+    // Matches both Razor markup `@Localizer["..."]` and Razor C# block/expression `Localizer["..."]`,
+    // with or without format arguments (e.g. `@Localizer["Explore {0} Free Recipes", count]`).
+    // Requires `@` or a non-identifier boundary before `Localizer` so distinct injected localizers
+    // like `PermissionLocalizer[...]` or `SettingsLocalizer[...]` are not merged into the view's .resx.
     private static readonly Regex LocalizerRegex = new(
-        @"@Localizer\[\s*""((?:\\.|[^""\\])*)""\s*\]",
+        @"(?:@|(?<![A-Za-z0-9_]))Localizer\[\s*""((?:\\.|[^""\\])*)""\s*(?:,|\])",
         RegexOptions.Compiled
     );
 
 
     /// <summary>
-    /// Extracts all the keys used in @Localizer["…"] from the given text.
+    /// Extracts all the keys used in @Localizer["…"] and Localizer["…"] (with or without format arguments) from the given text.
     /// </summary>
     public string[] ExtractLocalizerKeys(string input)
     {
