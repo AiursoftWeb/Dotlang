@@ -108,13 +108,13 @@ public class StaticLocalizationKeyAnalyzerTests
 
                 public void Run(
                     IStringLocalizer localizer,
-                    IViewLocalizer viewLocalizer,
+                    IViewLocalizer Localizer,
                     bool flag,
                     int count,
                     string message,
                     Status status)
                 {
-                    _ = viewLocalizer[flag ? "Hide" : "Show"];
+                    _ = Localizer[flag ? "Hide" : "Show"];
                     _ = localizer[$"Total {count} items"];
                     _ = localizer["Error: " + message];
                     _ = localizer[message];
@@ -171,6 +171,36 @@ public class StaticLocalizationKeyAnalyzerTests
             """;
 
         var diagnostics = await AnalyzeAsync(source, filePath: "obj/Debug/net10.0/Helper.g.cs");
+        Assert.AreEqual(0, diagnostics.Length);
+    }
+
+    [TestMethod]
+    public async Task IgnoresDedicatedMetadataLocalizers()
+    {
+        const string source = """
+            using Microsoft.Extensions.Localization;
+
+            public class AppPermissions { }
+            public class SettingsMap { }
+
+            public class Sample
+            {
+                private readonly IStringLocalizer<AppPermissions> _permissionLocalizer = null!;
+
+                public void Run(
+                    IStringLocalizer<AppPermissions> PermissionLocalizer,
+                    IStringLocalizer<SettingsMap> settingsLocalizer,
+                    string name,
+                    string description)
+                {
+                    _ = PermissionLocalizer[name];
+                    _ = _permissionLocalizer[description];
+                    _ = settingsLocalizer[name];
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
         Assert.AreEqual(0, diagnostics.Length);
     }
 

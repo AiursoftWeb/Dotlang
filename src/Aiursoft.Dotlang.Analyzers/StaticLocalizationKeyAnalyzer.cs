@@ -29,6 +29,12 @@ public sealed class StaticLocalizationKeyAnalyzer : DiagnosticAnalyzer
         "Microsoft.AspNetCore.Mvc.Localization.IHtmlLocalizer",
         "Microsoft.AspNetCore.Mvc.Localization.IHtmlLocalizer`1");
 
+    private static readonly ImmutableHashSet<string> StandardLocalizerNames = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
+        "Localizer",
+        "localizer",
+        "_localizer");
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
     public override void Initialize(AnalysisContext context)
@@ -46,7 +52,9 @@ public sealed class StaticLocalizationKeyAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (propRef.Arguments.Length == 0 || !IsLocalizerType(propRef.Property.ContainingType))
+        if (propRef.Arguments.Length == 0 ||
+            !IsLocalizerType(propRef.Property.ContainingType) ||
+            !IsStandardLocalizerReceiver(propRef.Instance))
         {
             return;
         }
@@ -65,6 +73,26 @@ public sealed class StaticLocalizationKeyAnalyzer : DiagnosticAnalyzer
         }
 
         context.ReportDiagnostic(Diagnostic.Create(Rule, location, keyArg.Syntax.ToString()));
+    }
+
+    private static bool IsStandardLocalizerReceiver(IOperation? instance)
+    {
+        if (instance is null)
+        {
+            return false;
+        }
+
+        var unwrapped = UnwrapConversion(instance);
+        var receiverName = unwrapped switch
+        {
+            IParameterReferenceOperation p => p.Parameter.Name,
+            ILocalReferenceOperation l => l.Local.Name,
+            IFieldReferenceOperation f => f.Field.Name,
+            IPropertyReferenceOperation prop => prop.Property.Name,
+            _ => null
+        };
+
+        return receiverName is not null && StandardLocalizerNames.Contains(receiverName);
     }
 
     private static bool IsLocalizerType(INamedTypeSymbol? type)
