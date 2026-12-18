@@ -17,7 +17,7 @@ public sealed class StaticLocalizationKeyAnalyzer : DiagnosticAnalyzer
         title: "Localization key must be a static string literal",
         messageFormat: "Localizer key '{0}' is not a direct string literal and will not be extracted by Dotlang. Use a direct string literal such as Localizer[\"Text\"] or Localizer[\"Text {{0}}\", arg].",
         category: "Localization",
-        defaultSeverity: DiagnosticSeverity.Warning,
+        defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "Dotlang statically extracts localization keys from direct string literals inside Localizer[\"...\"]. Dynamic expressions, interpolations, concatenations, variables, and constant identifiers are not extracted.");
 

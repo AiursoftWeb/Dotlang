@@ -126,7 +126,7 @@ public class StaticLocalizationKeyAnalyzerTests
 
         var diagnostics = await AnalyzeAsync(source);
         Assert.AreEqual(6, diagnostics.Length);
-        Assert.IsTrue(diagnostics.All(d => d.Severity == DiagnosticSeverity.Warning));
+        Assert.IsTrue(diagnostics.All(d => d.Severity == DiagnosticSeverity.Error));
     }
 
     [TestMethod]
