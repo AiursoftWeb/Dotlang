@@ -253,6 +253,29 @@ The Core Translator won't override any existing translation nor resources files.
 
 Running this under your project folder may ruin your project! It may change your `cshtml`! Do run `git commit` under your project before running this app.
 
+### Compile-Time Analyzer (`Aiursoft.Dotlang.Analyzers`)
+
+Because Dotlang extracts localization keys statically from source files, dynamic expressions such as `@Localizer[Model.Message]` or `localizer[status.ToString()]` cannot be extracted and silently fall back to English at runtime.
+
+Install the companion Roslyn analyzer package to turn non-literal localization keys into compile-time errors (`DL0001`):
+
+```xml
+<PackageReference Include="Aiursoft.Dotlang.Analyzers" Version="10.0.79">
+  <PrivateAssets>all</PrivateAssets>
+  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+</PackageReference>
+```
+
+- **What `DL0001` checks**: Any indexer access on `Localizer`, `localizer`, or `_localizer` (in both `.cs` and Razor `.cshtml`) whose first argument is not a compile-time string literal fails the build with **Error `DL0001`**.
+- **Scoped by design**: Dedicated metadata/table localizers with distinct receiver names (e.g. `PermissionLocalizer`, `SettingsLocalizer`) are intentionally excluded to avoid false positives.
+- **Intentional dynamic lookups**: For centralized lookup wrappers whose keys are generated or registered elsewhere (such as `ViewModelArgsInjector`), opt out explicitly at the call site:
+
+```csharp
+#pragma warning disable DL0001
+return _localizer[key];
+#pragma warning restore DL0001
+```
+
 ## Configuration
 
 Configuration is supplied through command-line options and, for library consumers, `TranslateOptions`. The complete existing command examples, folder options and service-registration sample are retained in Usage.
