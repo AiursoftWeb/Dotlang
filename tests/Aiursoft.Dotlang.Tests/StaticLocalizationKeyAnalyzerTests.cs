@@ -224,4 +224,60 @@ public class StaticLocalizationKeyAnalyzerTests
         var diagnostics = await AnalyzeAsync(source);
         Assert.AreEqual(0, diagnostics.Length);
     }
+
+    [TestMethod]
+    public async Task CoversFieldLocalParenthesizedAndMethodReceiverEdgeCases()
+    {
+        const string source = """
+            using Microsoft.AspNetCore.Mvc.Localization;
+            using Microsoft.Extensions.Localization;
+
+            public interface ICustomLocalizer : IStringLocalizer { }
+
+            public class Sample
+            {
+                private readonly IHtmlLocalizer<Sample> _localizer = null!;
+
+                private IStringLocalizer GetLocalizer() => null!;
+
+                public void Run(ICustomLocalizer localizer, string key)
+                {
+                    IStringLocalizer Localizer = localizer;
+                    _ = _localizer[key];
+                    _ = Localizer[key];
+                    _ = localizer[("Parenthesized Literal")];
+                    _ = GetLocalizer()[key];
+                }
+            }
+            """;
+
+        var diagnostics = await AnalyzeAsync(source);
+        Assert.AreEqual(2, diagnostics.Length);
+    }
+
+    [TestMethod]
+    public async Task HandlesRazorGeneratedDotGeneratedCsAndEmptyPath()
+    {
+        const string razorSource = """
+            using Microsoft.AspNetCore.Mvc.Localization;
+
+            public class Components_Nav
+            {
+                public IViewLocalizer Localizer { get; set; } = null!;
+
+                public void Build(string key)
+                {
+            #line 5 "Components/Nav.razor"
+                    _ = Localizer[key];
+            #line default
+                }
+            }
+            """;
+
+        var razorDiags = await AnalyzeAsync(razorSource, filePath: "obj/Components_Nav.generated.cs");
+        Assert.AreEqual(1, razorDiags.Length);
+
+        var emptyPathDiags = await AnalyzeAsync(razorSource, filePath: string.Empty);
+        Assert.AreEqual(1, emptyPathDiags.Length);
+    }
 }

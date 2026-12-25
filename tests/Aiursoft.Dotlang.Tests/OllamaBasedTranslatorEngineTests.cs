@@ -234,15 +234,153 @@ public class OllamaBasedTranslatorEngineTests
         Assert.Contains("var tpl = \"Translate {WORD} into {LANG}\";", capturingClient.LastPrompt);
     }
 
+    [TestMethod]
+    public async Task TestTranslateAsync_MixedChunksAndUnknownLanguage()
+    {
+        var options = Options.Create(new TranslateOptions
+        {
+            OllamaInstance = "http://localhost",
+            OllamaModel = "test",
+            OllamaToken = "test"
+        });
+        var retryEngine = new RetryEngine(NullLogger<RetryEngine>.Instance);
+        using var httpClient = new HttpClient();
+        var capturingClient = new CapturingChatClient(httpClient);
+        var engine = new OllamaBasedTranslatorEngine(
+            options,
+            retryEngine,
+            NullLogger<OllamaBasedTranslatorEngine>.Instance,
+            capturingClient,
+            new MarkdownShredder());
+
+        const string markdown = "# Title\n\n```csharp\nvar x = 1;\n```\n\nFooter text";
+        var result = await engine.TranslateAsync(markdown, "custom-lang");
+
+        StringAssert.Contains(result, "```csharp\nvar x = 1;\n```");
+        StringAssert.Contains(result, "Zapravo, ovo je jedna od onih distribucija.");
+        Assert.IsNotNull(capturingClient.LastPrompt);
+        StringAssert.Contains(capturingClient.LastPrompt, "custom-lang");
+    }
+
+    [TestMethod]
+    public async Task TestTranslateAsync_WhitespaceOnlyReturnsUnchanged()
+    {
+        var result = await _engine.TranslateAsync("   \n\t  ", "zh-CN");
+        Assert.AreEqual("   \n\t  ", result);
+    }
+
+    [TestMethod]
+    public async Task TestTranslateWordInParagraphAsync_WhitespaceAndUnknownLanguage()
+    {
+        var unchanged = await _engine.TranslateWordInParagraphAsync("some context", "   ", "zh-CN");
+        Assert.AreEqual("   ", unchanged);
+
+        var options = Options.Create(new TranslateOptions
+        {
+            OllamaInstance = "http://localhost",
+            OllamaModel = "test",
+            OllamaToken = "test"
+        });
+        using var httpClient = new HttpClient();
+        var capturingClient = new CapturingChatClient(httpClient);
+        var engine = new OllamaBasedTranslatorEngine(
+            options,
+            new RetryEngine(NullLogger<RetryEngine>.Instance),
+            NullLogger<OllamaBasedTranslatorEngine>.Instance,
+            capturingClient,
+            new MarkdownShredder());
+
+        var translated = await engine.TranslateWordInParagraphAsync("Hello World", "  Hello  ", "xx-YY");
+        Assert.AreEqual("  Zapravo, ovo je jedna od onih distribucija.  ", translated);
+    }
+
+    [TestMethod]
+    public async Task TestTranslateStreamAsync_NonTranslatableChunksAndSpaceInHeader()
+    {
+        var options = Options.Create(new TranslateOptions
+        {
+            OllamaInstance = "http://localhost",
+            OllamaModel = "test",
+            OllamaToken = "test"
+        });
+        using var httpClient = new HttpClient();
+        var chatClient = new InlineHeaderStreamingChatClient(httpClient);
+        var engine = new OllamaBasedTranslatorEngine(
+            options,
+            new RetryEngine(NullLogger<RetryEngine>.Instance),
+            NullLogger<OllamaBasedTranslatorEngine>.Instance,
+            chatClient,
+            new MarkdownShredder());
+
+        const string markdown = "Hello\n\n```bash\necho hi\n```\n\n   ";
+        var sb = new StringBuilder();
+        await foreach (var part in engine.TranslateStreamAsync(markdown, "xx-Custom"))
+        {
+            sb.Append(part);
+        }
+
+        var output = sb.ToString();
+        StringAssert.Contains(output, "Translated inline text");
+        StringAssert.Contains(output, "```bash\necho hi\n```");
+    }
+
+    [TestMethod]
+    public void TestExtractContextWindow_EmptyAndMultilineAndLongestSegment()
+    {
+        Assert.AreEqual(string.Empty, OllamaBasedTranslatorEngine.ExtractContextWindow(string.Empty, "word"));
+
+        const string multilineSource = "line1\nFirst line of \"quoted\" message\nline3";
+        const string multilineWord = "First line of \"quoted\" message\nSecond line";
+        var ctx = OllamaBasedTranslatorEngine.ExtractContextWindow(multilineSource, multilineWord);
+        StringAssert.Contains(ctx, "First line");
+
+        const string segmentSource = "header\nThis is a very long plain segment inside source\nfooter";
+        const string segmentWord = "\"prefix\"\\This is a very long plain segment inside source\\suffix";
+        var segCtx = OllamaBasedTranslatorEngine.ExtractContextWindow(segmentSource, segmentWord);
+        StringAssert.Contains(segCtx, "This is a very long plain segment inside source");
+    }
+
+    [TestMethod]
+    public async Task TestCachedTranslateEngine_CachesRepeatedCalls()
+    {
+        var options = Options.Create(new TranslateOptions
+        {
+            OllamaInstance = "http://localhost",
+            OllamaModel = "test",
+            OllamaToken = "test"
+        });
+        using var httpClient = new HttpClient();
+        var capturingClient = new CapturingChatClient(httpClient);
+        var retryEngine = new RetryEngine(NullLogger<RetryEngine>.Instance);
+        var underlying = new OllamaBasedTranslatorEngine(
+            options,
+            retryEngine,
+            NullLogger<OllamaBasedTranslatorEngine>.Instance,
+            capturingClient,
+            new MarkdownShredder());
+        using var memoryCache = new Microsoft.Extensions.Caching.Memory.MemoryCache(
+            new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        var cacheService = new CacheService(memoryCache, NullLogger<CacheService>.Instance);
+        var cachedEngine = new CachedTranslateEngine(retryEngine, cacheService, underlying);
+
+        var first = await cachedEngine.TranslateWordInParagraphAsync("Paragraph context", "Hello", "zh-CN");
+        var second = await cachedEngine.TranslateWordInParagraphAsync("Paragraph context", "Hello", "zh-CN");
+
+        Assert.AreEqual(first, second);
+        Assert.AreEqual(1, capturingClient.CallCount);
+    }
+
     private sealed class CapturingChatClient(HttpClient httpClient)
         : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
     {
         public string? LastPrompt { get; private set; }
+        public int CallCount { get; private set; }
 
         public override Task<CompletionData> AskModel(
             OpenAiRequestModel model, string completionApiUrl, string? token,
             CancellationToken cancellationToken)
         {
+            CallCount++;
             LastPrompt = model.Messages.FirstOrDefault()?.Content;
             return Task.FromResult(new CompletionData
             {
@@ -257,6 +395,19 @@ public class OllamaBasedTranslatorEngineTests
                     }
                 ]
             });
+        }
+    }
+
+    private sealed class InlineHeaderStreamingChatClient(HttpClient httpClient)
+        : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
+    {
+        public override async IAsyncEnumerable<string> AskModelStream(
+            OpenAiRequestModel model, string completionApiUrl, string? token,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            yield return "```Translated inline text without newline header";
+            yield return " and more```";
+            await Task.Yield();
         }
     }
 
