@@ -118,6 +118,88 @@ public class FolderTranslateTests
         Assert.AreEqual("Existing Destination Content", await File.ReadAllTextAsync(destFile));
     }
 
+    [TestMethod]
+    public async Task TestTranslateRecursiveCreatesDestinationDirAndIgnoresTrash()
+    {
+        var nestedDir = Path.Combine(_sourceDir, "nested");
+        var trashDir = Path.Combine(_sourceDir, ".trash");
+        Directory.CreateDirectory(nestedDir);
+        Directory.CreateDirectory(trashDir);
+
+        await File.WriteAllTextAsync(Path.Combine(nestedDir, "page.md"), "Hello Nested");
+        await File.WriteAllTextAsync(Path.Combine(nestedDir, "ignore.txt"), "Ignored Ext");
+        await File.WriteAllTextAsync(Path.Combine(trashDir, "trashed.md"), "Trashed");
+
+        using var httpClient = new HttpClient();
+        var chatClient = new FakeSuccessChatClient(httpClient);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddTransient<FolderFilesTranslateEngine>();
+        services.AddTransient<OllamaBasedTranslatorEngine>();
+        services.AddTransient<MarkdownShredder>();
+        services.AddSingleton<ChatClient>(chatClient);
+        services.AddTransient<RetryEngine>();
+        services.Configure<TranslateOptions>(options =>
+        {
+            options.OllamaInstance = "http://localhost";
+            options.OllamaModel = "test";
+            options.OllamaToken = "test-token";
+        });
+
+        using var provider = services.BuildServiceProvider();
+        var engine = provider.GetRequiredService<FolderFilesTranslateEngine>();
+
+        await engine.TranslateAsync(
+            sourceFolder: _sourceDir,
+            destinationFolder: _destDir,
+            language: "zh-CN",
+            recursive: true,
+            extensions: ["md"],
+            skipExistingFiles: false);
+
+        var outFile = Path.Combine(_destDir, "nested", "page.md");
+        Assert.IsTrue(File.Exists(outFile));
+        Assert.AreEqual("Translated Markdown", (await File.ReadAllTextAsync(outFile)).Trim());
+        Assert.IsFalse(File.Exists(Path.Combine(_destDir, "nested", "ignore.txt")));
+        Assert.IsFalse(File.Exists(Path.Combine(_destDir, ".trash", "trashed.md")));
+
+        // Cancellation stops before processing files.
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var countBefore = chatClient.RequestCount;
+        await engine.TranslateAsync(
+            sourceFolder: _sourceDir,
+            destinationFolder: _destDir,
+            language: "zh-CN",
+            recursive: true,
+            extensions: ["md"],
+            skipExistingFiles: false,
+            cancellationToken: cts.Token);
+        Assert.AreEqual(countBefore, chatClient.RequestCount);
+    }
+
+    private sealed class FakeSuccessChatClient(HttpClient httpClient)
+        : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
+    {
+        public int RequestCount { get; private set; }
+
+        public override Task<CompletionData> AskModel(OpenAiRequestModel model,
+            string completionApiUrl, string? token, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            return Task.FromResult(new CompletionData
+            {
+                Choices =
+                [
+                    new ChoicesItemData
+                    {
+                        Message = new MessageData { Content = "```\nTranslated Markdown\n```" }
+                    }
+                ]
+            });
+        }
+    }
+
     private sealed class CanceledChatClient(HttpClient httpClient)
         : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
     {
