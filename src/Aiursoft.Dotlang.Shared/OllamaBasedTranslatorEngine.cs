@@ -47,6 +47,8 @@ public class OllamaBasedTranslatorEngine(
 
         5. **Translate every sentence.** Even when a paragraph mixes proper nouns with natural language, translate the natural language parts. Only skip a sentence ENTIRELY if it contains nothing but proper nouns, code, paths, or commands — with zero natural language text.
 
+        6. **Use strictly authentic target-language script.** Never mix foreign scripts (such as Devanagari, CJK, Cyrillic, Arabic, or Greek) into an unrelated target language. For `zh-TW` and `zh-HK`, use strictly Traditional Chinese characters (never Simplified Chinese characters), and use formal written Chinese for `zh-HK` (no colloquial spoken Cantonese particles). Keep a space between Latin brand/technical words and non-Latin words in spaced scripts.
+
         Please translate the content into the target language {LANG}. Do **NOT** output any other sentences or content. Only output the translated content and wrap it in three backticks (```), like this:
 
         ```
@@ -76,6 +78,7 @@ public class OllamaBasedTranslatorEngine(
         - Preserve any Markdown formatting markers around `{WORD}` (do not introduce Markdown formatting if `{WORD}` uses HTML tags).
         - Human names, Nicknames, Proper nouns, symbols, trademarks, etc. must be output as it is and do not translate them! So please consider if the sentence or word `{WORD}` is one of them.
         - If you are absolutely certain the text contains nothing translatable (pure code, paths, commands, proper nouns only), output it as-is. Otherwise, translate the natural language parts.
+        - Use strictly authentic target-language script: never mix foreign scripts (e.g., Devanagari, CJK, Cyrillic, Arabic, Greek) into an unrelated language. For `zh-TW` and `zh-HK`, use strictly Traditional Chinese characters (zero Simplified Chinese characters) and formal written Chinese for `zh-HK` (no colloquial Cantonese particles). Put a space between Latin technical/brand terms and non-Latin words in spaced scripts.
 
         Do **NOT** output any other content. Only output the translated content and wrap it in three backticks (```), like this:
 
@@ -100,7 +103,7 @@ public class OllamaBasedTranslatorEngine(
         {
             if (chunk.Type == ChunkType.Translatable)
             {
-                var translated = await TranslateSingleChunkAsync(chunk.Content, targetLanguage, cancellationToken);
+                var translated = await TranslateSingleChunkAsync(chunk.Content, language, targetLanguage, cancellationToken);
                 result.Append(translated);
             }
             else
@@ -247,6 +250,7 @@ public class OllamaBasedTranslatorEngine(
 
     private async Task<string> TranslateSingleChunkAsync(
         string sourceContent,
+        string language,
         string targetLanguage,
         CancellationToken cancellationToken)
     {
@@ -260,28 +264,17 @@ public class OllamaBasedTranslatorEngine(
         }
 
         var message = RenderPrompt(Prompt, trimmedSource, targetLanguage);
-        var content = new OpenAiRequestModel
-        {
-            Model = options.Value.OllamaModel,
-            Messages =
-            [
-                new MessagesItem
-                {
-                    Role = "user",
-                    Content = message
-                }
-            ]
-        };
 
         logger.LogInformation(
             @"Calling Ollama to translate chunk ({Length} chars), Instance: ""{instance}"", Model: ""{model}""",
             trimmedSource.Length, options.Value.OllamaInstance, options.Value.OllamaModel);
-        var aiResponseRaw = await retryEngine.RunWithRetry(async _ =>
-        {
-            var result = await chatClient.AskModel(content, options.Value.OllamaInstance, options.Value.OllamaToken,
-                cancellationToken);
-            return ExtractTranslation(result.GetAnswerPart());
-        }, attempts: 5);
+        var aiResponseRaw = await AskAndValidateWithRetryAsync(
+            basePrompt: message,
+            sourceText: trimmedSource,
+            language: language,
+            targetLanguage: targetLanguage,
+            checkCompositePlaceholders: false,
+            cancellationToken: cancellationToken);
         logger.LogInformation(@"Ollama translation result ({Length} chars)", aiResponseRaw.Length);
         return leadingWhitespace + aiResponseRaw + trailingWhitespace;
     }
@@ -310,28 +303,93 @@ public class OllamaBasedTranslatorEngine(
         sourceContent = ExtractContextWindow(sourceContent, trimmedWord);
 
         var message = RenderPrompt(PromptWord, sourceContent, targetLanguage, trimmedWord);
-        var content = new OpenAiRequestModel
-        {
-            Model = options.Value.OllamaModel,
-            Messages =
-            [
-                new MessagesItem
-                {
-                    Role = "user",
-                    Content = message
-                }
-            ]
-        };
 
         logger.LogInformation(@"Calling Ollama to translate: ""{trimmedWord}"" to ""{lang}"", Instance: ""{instance}"", Model: ""{model}""",
             trimmedWord, language, options.Value.OllamaInstance, options.Value.OllamaModel);
-        var aiResponseRaw = await retryEngine.RunWithRetry(async _ =>
-        {
-            var result = await chatClient.AskModel(content, options.Value.OllamaInstance, options.Value.OllamaToken, cancellationToken);
-            return ExtractTranslation(result.GetAnswerPart());
-        }, attempts: 5);
+        var aiResponseRaw = await AskAndValidateWithRetryAsync(
+            basePrompt: message,
+            sourceText: trimmedWord,
+            language: language,
+            targetLanguage: targetLanguage,
+            checkCompositePlaceholders: true,
+            cancellationToken: cancellationToken);
         logger.LogInformation(@"Ollama translation result of ""{trimmedWord}"" is ""{result}""", trimmedWord, aiResponseRaw);
         return leadingWhitespace + aiResponseRaw + trailingWhitespace;
+    }
+
+    private async Task<string> AskAndValidateWithRetryAsync(
+        string basePrompt,
+        string sourceText,
+        string language,
+        string targetLanguage,
+        bool checkCompositePlaceholders,
+        CancellationToken cancellationToken)
+    {
+        string? previousRejected = null;
+        string? previousFailureReason = null;
+
+        return await retryEngine.RunWithRetry(async attempt =>
+        {
+            var messages = new List<MessagesItem>
+            {
+                new()
+                {
+                    Role = "user",
+                    Content = basePrompt
+                }
+            };
+
+            if (previousRejected != null && previousFailureReason != null)
+            {
+                messages.Add(new MessagesItem
+                {
+                    Role = "assistant",
+                    Content = $"```\n{previousRejected}\n```"
+                });
+                messages.Add(new MessagesItem
+                {
+                    Role = "user",
+                    Content =
+                        $"Your previous translation was rejected by the automated quality check: {previousFailureReason} " +
+                        $"Re-translate strictly into {targetLanguage}, fixing this exact issue while following all rules above. " +
+                        "Output ONLY the corrected translation wrapped in three backticks (```)."
+                });
+            }
+
+            var content = new OpenAiRequestModel
+            {
+                Model = options.Value.OllamaModel,
+                Messages = messages
+            };
+
+            var result = await chatClient.AskModel(
+                content,
+                options.Value.OllamaInstance,
+                options.Value.OllamaToken,
+                cancellationToken);
+            var extracted = ExtractTranslation(result.GetAnswerPart());
+
+            if (!TranslationQualityValidator.TryValidate(
+                    sourceText,
+                    extracted,
+                    language,
+                    checkCompositePlaceholders,
+                    out var failureReason))
+            {
+                previousRejected = extracted;
+                previousFailureReason = failureReason;
+                logger.LogWarning(
+                    "Rejected LLM translation for language '{Language}' on attempt {Attempt}/5: {Reason}. Result: {Result}",
+                    language,
+                    attempt,
+                    failureReason,
+                    extracted);
+                throw new InvalidOperationException(
+                    $"Translation quality check failed for '{language}': {failureReason}");
+            }
+
+            return extracted;
+        }, attempts: 5);
     }
 
 
