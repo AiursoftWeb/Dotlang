@@ -217,7 +217,7 @@ public class OllamaBasedTranslatorEngineTests
         var retryEngine = new RetryEngine(NullLogger<RetryEngine>.Instance);
         var logger = NullLogger<OllamaBasedTranslatorEngine>.Instance;
         using var httpClient = new HttpClient();
-        var capturingClient = new CapturingChatClient(httpClient);
+        var capturingClient = new CapturingChatClient(httpClient, "Istražite {0} besplatnih recepata.");
         var engine = new OllamaBasedTranslatorEngine(
             options,
             retryEngine,
@@ -370,7 +370,7 @@ public class OllamaBasedTranslatorEngineTests
         Assert.AreEqual(1, capturingClient.CallCount);
     }
 
-    private sealed class CapturingChatClient(HttpClient httpClient)
+    private sealed class CapturingChatClient(HttpClient httpClient, string reply = "Zapravo, ovo je jedna od onih distribucija.")
         : ChatClient(httpClient, NullLogger<ChatClient>.Instance)
     {
         public string? LastPrompt { get; private set; }
@@ -390,7 +390,7 @@ public class OllamaBasedTranslatorEngineTests
                     {
                         Message = new MessageData
                         {
-                            Content = "```\nZapravo, ovo je jedna od onih distribucija.\n```"
+                            Content = $"```\n{reply}\n```"
                         }
                     }
                 ]
