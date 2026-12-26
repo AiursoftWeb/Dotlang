@@ -24,6 +24,14 @@ public class TranslateEntry(
         @"\{\d+(?:[,\-]\d+)?(?::[^{}]*)?\}",
         RegexOptions.Compiled);
 
+    private static readonly Regex LiteralPlaceholderRegex = new(
+        @"(?<!\{)\{(?=[A-Za-z_])[^{}]*\}(?!\})",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EscapedLiteralPlaceholderRegex = new(
+        @"(?<!\{)\{\{(?<inner>(?=[A-Za-z_])[^{}]*)\}\}(?!\})",
+        RegexOptions.Compiled);
+
     // Match complete statements and comments in the generated method so braces
     // inside localization keys cannot terminate the body.
     private static readonly Regex ViewInjectionMethod = new(
@@ -439,13 +447,42 @@ public class TranslateEntry(
         // Only escape literal {word} segments when the entry contains composite .NET
         // format placeholders (such as {0} or {1:N2}). Plain strings rendered directly
         // via Localizer["..."] (without format arguments) must keep single braces intact.
+        // If a previous run erroneously escaped a key's single-braced {word} placeholder
+        // to {{word}}, heal it back to {word} while preserving intentional {{...}} values
+        // whose names do not appear as single-braced placeholders in the key.
         if (!CompositeFormatPlaceholderRegex.IsMatch(key) &&
             !CompositeFormatPlaceholderRegex.IsMatch(value))
         {
-            return value;
+            var literalNamesInKey = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match match in LiteralPlaceholderRegex.Matches(key))
+            {
+                literalNamesInKey.Add(match.Value[1..^1]);
+            }
+
+            if (literalNamesInKey.Count == 0)
+            {
+                return value;
+            }
+
+            return EscapedLiteralPlaceholderRegex.Replace(value, match =>
+            {
+                var inner = match.Groups["inner"].Value;
+                return literalNamesInKey.Contains(inner) ? $"{{{inner}}}" : match.Value;
+            });
         }
 
-        return Regex.Replace(value, @"(?<!\{)\{(?=[A-Za-z_])[^{}]*\}(?!\})", match => $"{{{match.Value}}}");
+        return LiteralPlaceholderRegex.Replace(value, match => $"{{{match.Value}}}");
+    }
+
+    private static bool NeedsDoubleBraceRepair(string key, string value)
+    {
+        if (CompositeFormatPlaceholderRegex.IsMatch(key) ||
+            CompositeFormatPlaceholderRegex.IsMatch(value))
+        {
+            return false;
+        }
+
+        return !string.Equals(EscapeLiteralFormatPlaceholders(key, value), value, StringComparison.Ordinal);
     }
 
     public async Task StartWrapWithLocalizerAsync(string path, bool takeAction, CancellationToken cancellationToken = default)
@@ -782,17 +819,27 @@ public class TranslateEntry(
                 // ignore
             }
 
-            if (toRemove.Count > 0 || dataNodesCount > deduped.Count)
+            var hasCorruptedBracePlaceholders = deduped.Any(kv => NeedsDoubleBraceRepair(kv.Key, kv.Value));
+
+            if (toRemove.Count > 0 || dataNodesCount > deduped.Count || hasCorruptedBracePlaceholders)
             {
-                logger.LogInformation("Found duplicates in {File}. Original keys: {OriginalCount}, Unique keys: {UniqueCount}", resxFile, dataNodesCount, deduped.Count);
-                if (toRemove.Count > 0)
+                if (toRemove.Count > 0 || dataNodesCount > deduped.Count)
                 {
-                    foreach (var key in toRemove)
+                    logger.LogInformation("Found duplicates in {File}. Original keys: {OriginalCount}, Unique keys: {UniqueCount}", resxFile, dataNodesCount, deduped.Count);
+                    if (toRemove.Count > 0)
                     {
-                        logger.LogInformation("  - Removing duplicate: \"{Key}\"", key);
+                        foreach (var key in toRemove)
+                        {
+                            logger.LogInformation("  - Removing duplicate: \"{Key}\"", key);
+                        }
                     }
                 }
-                
+
+                if (hasCorruptedBracePlaceholders)
+                {
+                    logger.LogInformation("Found corrupted double-brace literal placeholders in {File}; normalizing...", resxFile);
+                }
+
                 if (takeAction)
                 {
                     var xml = GenerateXml(deduped);
