@@ -20,6 +20,10 @@ public class TranslateEntry(
 {
     private readonly string _sep = Path.DirectorySeparatorChar.ToString();
 
+    private static readonly Regex CompositeFormatPlaceholderRegex = new(
+        @"\{\d+(?:[,\-]\d+)?(?::[^{}]*)?\}",
+        RegexOptions.Compiled);
+
     // Match complete statements and comments in the generated method so braces
     // inside localization keys cannot terminate the body.
     private static readonly Regex ViewInjectionMethod = new(
@@ -419,7 +423,7 @@ public class TranslateEntry(
             // change & to &amp; for XML compatibility
             // to do that, use SecurityElement.Escape
             var safeKey = SecurityElement.Escape(kv.Key);
-            var safeValue = EscapeLiteralFormatPlaceholders(kv.Value);
+            var safeValue = EscapeLiteralFormatPlaceholders(kv.Key, kv.Value);
             sb.AppendLine(
                 $"  <data name=\"{safeKey}\" xml:space=\"preserve\">\n    <value>{SecurityElement.Escape(safeValue)}</value>\n  </data>");
         }
@@ -430,8 +434,17 @@ public class TranslateEntry(
         return template.Replace("{{CONTENT}}", sb.ToString());
     }
 
-    private static string EscapeLiteralFormatPlaceholders(string value)
+    private static string EscapeLiteralFormatPlaceholders(string key, string value)
     {
+        // Only escape literal {word} segments when the entry contains composite .NET
+        // format placeholders (such as {0} or {1:N2}). Plain strings rendered directly
+        // via Localizer["..."] (without format arguments) must keep single braces intact.
+        if (!CompositeFormatPlaceholderRegex.IsMatch(key) &&
+            !CompositeFormatPlaceholderRegex.IsMatch(value))
+        {
+            return value;
+        }
+
         return Regex.Replace(value, @"(?<!\{)\{(?=[A-Za-z_])[^{}]*\}(?!\})", match => $"{{{match.Value}}}");
     }
 

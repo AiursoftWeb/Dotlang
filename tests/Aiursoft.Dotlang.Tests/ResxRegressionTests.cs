@@ -14,8 +14,11 @@ namespace Aiursoft.Dotlang.Tests
             var entries = new Dictionary<string, string>
             {
                 ["/api/{id}"] = "/api/{name}",
+                ["Use {documentTitle} and {documentContentLength}"] = "使用 {documentTitle} 和 {documentContentLength}",
+                ["User {0} visited /api/{id}"] = "用户 {0} 访问了 /api/{name}",
                 ["Composite format"] = "Value: {0}, price: {1:N2}",
-                ["Escaped literal"] = "Path: {{path}}"
+                ["Escaped literal"] = "Path: {{path}}",
+                ["Mixed composite {0}"] = "Path: {{path}} for {0}"
             };
 
             var method = typeof(TranslateEntry).GetMethod("GenerateXml", BindingFlags.NonPublic | BindingFlags.Static);
@@ -24,9 +27,12 @@ namespace Aiursoft.Dotlang.Tests
             var xml = (string)method.Invoke(null, new object[] { entries })!;
 
             StringAssert.Contains(xml, "name=\"/api/{id}\"");
-            StringAssert.Contains(xml, "<value>/api/{{name}}</value>");
+            StringAssert.Contains(xml, "<value>/api/{name}</value>");
+            StringAssert.Contains(xml, "<value>使用 {documentTitle} 和 {documentContentLength}</value>");
+            StringAssert.Contains(xml, "<value>用户 {0} 访问了 /api/{{name}}</value>");
             StringAssert.Contains(xml, "<value>Value: {0}, price: {1:N2}</value>");
             StringAssert.Contains(xml, "<value>Path: {{path}}</value>");
+            StringAssert.Contains(xml, "<value>Path: {{path}} for {0}</value>");
         }
 
         [TestMethod]
